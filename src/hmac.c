@@ -19,6 +19,7 @@
 
 #include "hmac.h"
 #include "sha1.h"
+#include "sha256.h"
 #include "util.h"
 
 void hmac_sha1(const uint8_t *key, int keyLength,
@@ -74,6 +75,47 @@ void hmac_sha1(const uint8_t *key, int keyLength,
   memcpy(result, sha, resultLength);
 
   // Zero out all internal data structures
+  explicit_bzero(hashed_key, sizeof(hashed_key));
+  explicit_bzero(sha, sizeof(sha));
+  explicit_bzero(tmp_key, sizeof(tmp_key));
+}
+
+
+void hmac_sha256(const uint8_t *key, int keyLength,
+                 const uint8_t *data, int dataLength,
+                 uint8_t *result, int resultLength) {
+  SHA256_INFO ctx;
+  uint8_t hashed_key[SHA256_DIGEST_LENGTH];
+  if (keyLength > SHA256_BLOCKSIZE) {
+    sha256_init(&ctx);
+    sha256_update(&ctx, key, keyLength);
+    sha256_final(&ctx, hashed_key);
+    key = hashed_key;
+    keyLength = SHA256_DIGEST_LENGTH;
+  }
+
+  uint8_t tmp_key[SHA256_BLOCKSIZE];
+  for (int i = 0; i < keyLength; ++i) tmp_key[i] = key[i] ^ 0x36;
+  memset(tmp_key + keyLength, 0x36, SHA256_BLOCKSIZE - keyLength);
+
+  sha256_init(&ctx);
+  sha256_update(&ctx, tmp_key, SHA256_BLOCKSIZE);
+  sha256_update(&ctx, data, dataLength);
+  uint8_t sha[SHA256_DIGEST_LENGTH];
+  sha256_final(&ctx, sha);
+
+  for (int i = 0; i < keyLength; ++i) tmp_key[i] = key[i] ^ 0x5C;
+  memset(tmp_key + keyLength, 0x5C, SHA256_BLOCKSIZE - keyLength);
+
+  sha256_init(&ctx);
+  sha256_update(&ctx, tmp_key, SHA256_BLOCKSIZE);
+  sha256_update(&ctx, sha, SHA256_DIGEST_LENGTH);
+  sha256_final(&ctx, sha);
+
+  memset(result, 0, resultLength);
+  if (resultLength > SHA256_DIGEST_LENGTH) resultLength = SHA256_DIGEST_LENGTH;
+  memcpy(result, sha, resultLength);
+
   explicit_bzero(hashed_key, sizeof(hashed_key));
   explicit_bzero(sha, sizeof(sha));
   explicit_bzero(tmp_key, sizeof(tmp_key));
