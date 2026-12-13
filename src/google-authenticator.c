@@ -484,7 +484,7 @@ static void usage(void) {
  " -W, --minimal-window           Disable window of concurrently valid codes\n"
  " -e, --emergency-codes=N        Number of emergency codes to generate\n"
  " -a, --algorithm={sha1,sha256,sha512} Hash algorithm for TOTP (default: sha1)\n"
- " -n, --digits={6,7,8}           Number of digits in TOTP codes (default: 6)");
+ " -n, --digits={6,7,8}           Number of digits in TOTP codes (default: 6; not valid with -c)");
 }
 
 int main(int argc, char *argv[]) {

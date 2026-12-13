@@ -40,6 +40,18 @@ Currently, the following options are recognized:
     the presence of this option indicates that the secret can be used to
     authenticate users with a time-based token.
 
+  TOTP_ALGORITHM alg
+    the HMAC hash algorithm used for time-based tokens. Valid values are
+    SHA1 (the default when the option is absent), SHA256 and SHA512. The
+    authenticator application must be configured for the same algorithm.
+    This option has no effect when HOTP_COUNTER is present: counter-based
+    tokens always use SHA1.
+
+  DIGITS n
+    the number of digits in each token: 6 (the default when the option is
+    absent), 7 or 8. When HOTP_COUNTER is present, only 6 is supported and
+    any other value causes authentication to fail.
+
   STEP_SIZE n
     the number of seconds in each time step during which a TOTP code is valid.
     The default is that a code is valid for 30 seconds.

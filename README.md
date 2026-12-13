@@ -69,6 +69,12 @@ in, you can pass the "nullok" option on the module's command line:
 
 `  auth required pam_google_authenticator.so nullok`
 
+By default codes are 6 digits and use HMAC-SHA1. For time-based secrets,
+`google-authenticator -a sha256` (or `sha512`) selects another hash and
+`-n 7` or `-n 8` selects longer codes. Check that your authenticator
+application supports the chosen settings. Counter-based (HOTP) secrets support
+only 6 digits. The secret file options are described in `FILEFORMAT`.
+
 ## Encrypted home directories
 
 If your system encrypts home directories until after your users entered their

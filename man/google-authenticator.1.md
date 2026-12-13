@@ -139,6 +139,20 @@ Those settings are only relevant for time-based one-time-password (TOTP):
     The rate limit must be between 1 and 10 attempts.
     The rate time must be between 15 and 600 seconds.
 
+-a, --algorithm=*sha1|sha256|sha512*
+:   Hash algorithm for time-based codes. The default is *sha1*.
+
+    The authenticator application must support the chosen algorithm. The
+    algorithm is stored in the secret file as `TOTP_ALGORITHM` and added to the
+    `otpauth://` URL. It has no effect with counter-based codes.
+
+-n, --digits=*6|7|8*
+:   Number of digits in time-based codes. The default is 6.
+
+    The value is stored in the secret file as `DIGITS` and added to the
+    `otpauth://` URL. It cannot be combined with `-c`, because counter-based
+    codes always have 6 digits.
+
 -e, --emergency-codes=*N*
 :   Generate *N* emergency codes.
 
