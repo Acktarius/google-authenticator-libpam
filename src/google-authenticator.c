@@ -296,14 +296,16 @@ static int displayQRCode(const char* url) {
     // Unfortunately, many terminal emulators do not display these
     // Unicode characters properly.
     fputs(ANSI_RESET, stdout);
-    fputs(color_setup, stdout);
-    for (int x = 0; x < qrcode->width + 4; ++x) {
-      fputs(" ", stdout);
+    for (int b = 0; b < 2; ++b) {
+      fputs(color_setup, stdout);
+      for (int x = 0; x < qrcode->width + 8; ++x) {
+        fputs(" ", stdout);
+      }
+      fputs(ANSI_RESET"\n", stdout);
     }
-    fputs(ANSI_RESET"\n", stdout);
     for (int y = 0; y < qrcode->width; y += 2) {
       fputs(color_setup, stdout);
-      fputs("  ", stdout);
+      fputs("    ", stdout);
       for (int x = 0; x < qrcode->width; ++x) {
         const int top = qrcode->data[y*qrcode->width + x] & 1;
         const int bottom = y + 1 < qrcode->width ? qrcode->data[(y + 1) * qrcode->width + x] & 1 : 0;
@@ -321,13 +323,15 @@ static int displayQRCode(const char* url) {
           }
         }
       }
-      fputs("  "ANSI_RESET"\n", stdout);
+      fputs("    "ANSI_RESET"\n", stdout);
     }
-    fputs(color_setup, stdout);
-    for (int x = 0; x < qrcode->width + 4; ++x) {
-      fputs(" ", stdout);
+    for (int b = 0; b < 2; ++b) {
+      fputs(color_setup, stdout);
+      for (int x = 0; x < qrcode->width + 8; ++x) {
+        fputs(" ", stdout);
+      }
+      fputs(ANSI_RESET"\n", stdout);
     }
-    fputs(ANSI_RESET"\n", stdout);
   }
   QRcode_free(qrcode);
   dlclose(qrencode);
@@ -764,7 +768,7 @@ int main(int argc, char *argv[]) {
     }
   }
   if (qr_mode == QR_UNSET) {
-    qr_mode = QR_ANSI; // most universal option
+    qr_mode = QR_UTF8_GREY; // compact, with a light quiet zone
   }
   idx = -1;
   if (optind != argc) {
