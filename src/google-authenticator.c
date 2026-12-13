@@ -51,7 +51,16 @@ static enum { QR_UNSET=0, QR_NONE, QR_ANSI, QR_ANSI_INVERSE, QR_ANSI_GREY, QR_UT
 
 enum { ALGO_SHA1 = 0, ALGO_SHA256, ALGO_SHA512 };
 
-static int generateCode(const char *key, unsigned long tm, int algo) {
+static unsigned int digitModulus(int digits) {
+  unsigned int m = 1;
+  while (digits-- > 0) {
+    m *= 10;
+  }
+  return m;
+}
+
+static int generateCode(const char *key, unsigned long tm, int algo,
+                        int digits) {
   uint8_t challenge[8];
   for (int i = 8; i--; tm >>= 8) {
     challenge[i] = tm;
@@ -102,7 +111,7 @@ static int generateCode(const char *key, unsigned long tm, int algo) {
 
   // Truncate to a smaller number of digits.
   truncatedHash &= 0x7FFFFFFF;
-  truncatedHash %= VERIFICATION_CODE_MODULUS;
+  truncatedHash %= digitModulus(digits);
 
   return truncatedHash;
 }
@@ -172,7 +181,7 @@ static const char *urlEncode(const char *s) {
 
 static const char *getURL(const char *secret, const char *label,
                           const int use_totp, const char *issuer,
-                          const int algo) {
+                          const int algo, const int digits) {
   const char *encodedLabel = urlEncode(label);
   char *url;
   const char totp = use_totp ? 't' : 'h';
@@ -194,6 +203,15 @@ static const char *getURL(const char *secret, const char *label,
     url = newUrl;
   }
 
+  if (digits != 6 && use_totp) {
+    char *newUrl;
+    if (asprintf(&newUrl, "%s&digits=%d", url, digits) < 0) {
+      fprintf(stderr, "String allocation failed, probably running out of memory.\n");
+      _exit(1);
+    }
+    free(url);
+    url = newUrl;
+  }
   if (algo != ALGO_SHA1 && use_totp) {
     char *newUrl;
     if (asprintf(&newUrl, "%s&algorithm=%s", url,
@@ -350,11 +368,11 @@ static int displayQRCode(const char* url) {
 // Display to the user what they need to provision their app.
 static void displayEnrollInfo(const char *secret, const char *label,
                               const int use_totp, const char *issuer,
-                              const int algo) {
+                              const int algo, const int digits) {
   if (qr_mode == QR_NONE) {
     return;
   }
-  const char *url = getURL(secret, label, use_totp, issuer, algo);
+  const char *url = getURL(secret, label, use_totp, issuer, algo, digits);
 
   // Only newer systems have support for libqrencode. So instead of requiring
   // it at build-time we look for it at run-time. If it cannot be found, the
@@ -465,7 +483,8 @@ static void usage(void) {
  " -w, --window-size=W            Set window of concurrently valid codes\n"
  " -W, --minimal-window           Disable window of concurrently valid codes\n"
  " -e, --emergency-codes=N        Number of emergency codes to generate\n"
- " -a, --algorithm={sha1,sha256,sha512} Hash algorithm for TOTP (default: sha1)");
+ " -a, --algorithm={sha1,sha256,sha512} Hash algorithm for TOTP (default: sha1)\n"
+ " -n, --digits={6,7,8}           Number of digits in TOTP codes (default: 6)");
 }
 
 int main(int argc, char *argv[]) {
@@ -478,6 +497,7 @@ int main(int argc, char *argv[]) {
   static const char ratelimit[] = "\" RATE_LIMIT 3 30\n";
   static const char algo256[]   = "\" TOTP_ALGORITHM SHA256\n";
   static const char algo512[]   = "\" TOTP_ALGORITHM SHA512\n";  // same size as algo256
+  static const char digitsopt[] = "\" DIGITS 8\n";
   char secret[(SECRET_BITS + BITS_PER_BASE32_CHAR-1)/BITS_PER_BASE32_CHAR +
               1 /* newline */ +
               sizeof(hotp) +  // hotp and totp are mutually exclusive.
@@ -486,6 +506,7 @@ int main(int argc, char *argv[]) {
               sizeof(window) +
               sizeof(ratelimit) + 5 + // NN MMM (total of five digits)
               sizeof(algo256) +
+              sizeof(digitsopt) +
               SCRATCHCODE_LENGTH*(MAX_SCRATCHCODES + 1 /* newline */) +
               1 /* NUL termination character */];
 
@@ -498,12 +519,13 @@ int main(int argc, char *argv[]) {
   char *issuer = NULL;
   int step_size = 0;
   int algo = 0, algo_set = 0;
+  int digits = 6, digits_set = 0;
   int confirm = 1;
   int window_size = 0;
   int emergency_codes = -1;
   int idx;
   for (;;) {
-    static const char optstring[] = "+hcCtdDfl:i:qQ:r:R:us:S:w:We:a:";
+    static const char optstring[] = "+hcCtdDfl:i:qQ:r:R:us:S:w:We:a:n:";
     static struct option options[] = {
       { "help",             0, 0, 'h' },
       { "version",          0, 0, 0},
@@ -526,6 +548,7 @@ int main(int argc, char *argv[]) {
       { "minimal-window",   0, 0, 'W' },
       { "emergency-codes",  1, 0, 'e' },
       { "algorithm",        1, 0, 'a' },
+      { "digits",           1, 0, 'n' },
       { 0,                  0, 0,  0  }
     };
     idx = -1;
@@ -774,6 +797,21 @@ int main(int argc, char *argv[]) {
         _exit(1);
       }
       algo_set = 1;
+    } else if (!idx--) {
+      // digits
+      if (digits_set) {
+        fprintf(stderr, "Duplicate -n option detected\n");
+        _exit(1);
+      }
+      char *endptr;
+      errno = 0;
+      const long l = strtol(optarg, &endptr, 10);
+      if (errno || endptr == optarg || *endptr || l < 6 || l > 8) {
+        fprintf(stderr, "-n requires 6, 7 or 8\n");
+        _exit(1);
+      }
+      digits = (int)l;
+      digits_set = 1;
     } else {
       fprintf(stderr, "Error\n");
       _exit(1);
@@ -839,8 +877,12 @@ int main(int argc, char *argv[]) {
     fprintf(stderr, "-a sha256 requires time-based mode\n");
     _exit(1);
   }
+  if (digits != 6 && !use_totp) {
+    fprintf(stderr, "-n %d requires time-based mode\n", digits);
+    _exit(1);
+  }
   if (!quiet) {
-    displayEnrollInfo(secret, label, use_totp, issuer, algo);
+    displayEnrollInfo(secret, label, use_totp, issuer, algo, digits);
     printf("Your new secret key is: %s\n", secret);
 
     // Confirm code.
@@ -852,18 +894,18 @@ int main(int argc, char *argv[]) {
           break;
         }
         const unsigned long tm = time(NULL)/(step_size ? step_size : 30);
-        const int correct_code = generateCode(secret, tm, algo);
+        const int correct_code = generateCode(secret, tm, algo, digits);
         if (test_code == correct_code) {
           printf("Code confirmed\n");
           break;
         }
-        printf("Code incorrect (correct code %06d). Try again.\n",
-               correct_code);
+        printf("Code incorrect (correct code %0*d). Try again.\n",
+               digits, correct_code);
       }
     } else {
       const unsigned long tm = 1;
-      printf("Your verification code for code %lu is %06d\n",
-             tm, generateCode(secret, tm, algo));
+      printf("Your verification code for code %lu is %0*d\n",
+             tm, digits, generateCode(secret, tm, algo, digits));
     }
     printf("Your emergency scratch codes are:\n");
   }
@@ -938,6 +980,11 @@ int main(int argc, char *argv[]) {
       addOption(secret, sizeof(secret), algo256);
     } else if (algo == ALGO_SHA512) {
       addOption(secret, sizeof(secret), algo512);
+    }
+    if (digits != 6) {
+      char dopt[sizeof(digitsopt)];
+      snprintf(dopt, sizeof(dopt), "\" DIGITS %d\n", digits);
+      addOption(secret, sizeof(secret), dopt);
     }
     if (reuse == ASK_REUSE) {
       maybeAddOption("Do you want to disallow multiple uses of the same "
