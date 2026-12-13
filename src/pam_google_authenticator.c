@@ -60,6 +60,7 @@
 #include "base32.h"
 #include "hmac.h"
 #include "sha1.h"
+#include "sha256.h"
 #include "util.h"
 
 // Module name shortened to work with rsyslog.
@@ -1378,6 +1379,36 @@ static int invalidate_timebased_code(int tm, pam_handle_t *pamh,
   return 0;
 }
 
+enum otp_algo { OTP_SHA1, OTP_SHA256 };
+
+static int compute_code_alg(const uint8_t *secret, int secretLen,
+                            unsigned long value, enum otp_algo algo) {
+  uint8_t val[8];
+  for (int i = 8; i--; value >>= 8) {
+    val[i] = value;
+  }
+  uint8_t hash[SHA256_DIGEST_LENGTH];
+  int hashLen;
+  if (algo == OTP_SHA256) {
+    hashLen = SHA256_DIGEST_LENGTH;
+    hmac_sha256(secret, secretLen, val, 8, hash, hashLen);
+  } else {
+    hashLen = SHA1_DIGEST_LENGTH;
+    hmac_sha1(secret, secretLen, val, 8, hash, hashLen);
+  }
+  explicit_bzero(val, sizeof(val));
+  const int offset = hash[hashLen - 1] & 0xF;
+  unsigned int truncatedHash = 0;
+  for (int i = 0; i < 4; ++i) {
+    truncatedHash <<= 8;
+    truncatedHash  |= hash[offset + i];
+  }
+  explicit_bzero(hash, sizeof(hash));
+  truncatedHash &= 0x7FFFFFFF;
+  truncatedHash %= 1000000;
+  return truncatedHash;
+}
+
 /* Given an input value, this function computes the hash code that forms the
  * expected authentication token.
  */
@@ -1388,23 +1419,7 @@ int compute_code(const uint8_t *secret, int secretLen, unsigned long value)
 static
 #endif
 int compute_code(const uint8_t *secret, int secretLen, unsigned long value) {
-  uint8_t val[8];
-  for (int i = 8; i--; value >>= 8) {
-    val[i] = value;
-  }
-  uint8_t hash[SHA1_DIGEST_LENGTH];
-  hmac_sha1(secret, secretLen, val, 8, hash, SHA1_DIGEST_LENGTH);
-  explicit_bzero(val, sizeof(val));
-  const int offset = hash[SHA1_DIGEST_LENGTH - 1] & 0xF;
-  unsigned int truncatedHash = 0;
-  for (int i = 0; i < 4; ++i) {
-    truncatedHash <<= 8;
-    truncatedHash  |= hash[offset + i];
-  }
-  explicit_bzero(hash, sizeof(hash));
-  truncatedHash &= 0x7FFFFFFF;
-  truncatedHash %= 1000000;
-  return truncatedHash;
+  return compute_code_alg(secret, secretLen, value, OTP_SHA1);
 }
 
 /* If a user repeated attempts to log in with the same time skew, remember
