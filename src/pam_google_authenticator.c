@@ -61,6 +61,7 @@
 #include "hmac.h"
 #include "sha1.h"
 #include "sha256.h"
+#include "sha512.h"
 #include "util.h"
 
 // Module name shortened to work with rsyslog.
@@ -1379,7 +1380,7 @@ static int invalidate_timebased_code(int tm, pam_handle_t *pamh,
   return 0;
 }
 
-enum otp_algo { OTP_SHA1, OTP_SHA256 };
+enum otp_algo { OTP_SHA1, OTP_SHA256, OTP_SHA512 };
 
 static int compute_code_alg(const uint8_t *secret, int secretLen,
                             unsigned long value, enum otp_algo algo) {
@@ -1387,9 +1388,12 @@ static int compute_code_alg(const uint8_t *secret, int secretLen,
   for (int i = 8; i--; value >>= 8) {
     val[i] = value;
   }
-  uint8_t hash[SHA256_DIGEST_LENGTH];
+  uint8_t hash[SHA512_DIGEST_LENGTH];
   int hashLen;
-  if (algo == OTP_SHA256) {
+  if (algo == OTP_SHA512) {
+    hashLen = SHA512_DIGEST_LENGTH;
+    hmac_sha512(secret, secretLen, val, 8, hash, hashLen);
+  } else if (algo == OTP_SHA256) {
     hashLen = SHA256_DIGEST_LENGTH;
     hmac_sha256(secret, secretLen, val, 8, hash, hashLen);
   } else {
@@ -1436,6 +1440,8 @@ static int totp_algorithm(pam_handle_t *pamh, const char *secret_filename,
     algo = OTP_SHA1;
   } else if (n == 6 && !strncmp(value, "SHA256", 6)) {
     algo = OTP_SHA256;
+  } else if (n == 6 && !strncmp(value, "SHA512", 6)) {
+    algo = OTP_SHA512;
   }
   free((void *)value);
   if (algo < 0) {
