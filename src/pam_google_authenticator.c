@@ -1422,6 +1422,29 @@ int compute_code(const uint8_t *secret, int secretLen, unsigned long value) {
   return compute_code_alg(secret, secretLen, value, OTP_SHA1);
 }
 
+static int totp_algorithm(pam_handle_t *pamh, const char *secret_filename,
+                          const char *buf) {
+  const char *value = get_cfg_value(pamh, "TOTP_ALGORITHM", buf);
+  if (!value) {
+    return OTP_SHA1;
+  } else if (value == &oom) {
+    return -1;
+  }
+  const size_t n = strcspn(value, " \t\r\n");
+  int algo = -1;
+  if (n == 4 && !strncmp(value, "SHA1", 4)) {
+    algo = OTP_SHA1;
+  } else if (n == 6 && !strncmp(value, "SHA256", 6)) {
+    algo = OTP_SHA256;
+  }
+  free((void *)value);
+  if (algo < 0) {
+    log_message(LOG_ERR, pamh, "Invalid TOTP_ALGORITHM option in \"%s\"",
+                secret_filename);
+  }
+  return algo;
+}
+
 /* If a user repeated attempts to log in with the same time skew, remember
  * this skew factor for future login attempts.
  */
@@ -1579,6 +1602,10 @@ static int check_timebased_code(pam_handle_t *pamh, const char*secret_filename,
   if (!tm) {
     return -1;
   }
+  const int algo = totp_algorithm(pamh, secret_filename, *buf);
+  if (algo < 0) {
+    return -1;
+  }
   const char *skew_str = get_cfg_value(pamh, "TIME_SKEW", *buf);
   if (skew_str == &oom) {
     // Out of memory. This is a fatal error
@@ -1596,7 +1623,7 @@ static int check_timebased_code(pam_handle_t *pamh, const char*secret_filename,
     return -1;
   }
   for (int i = -((window-1)/2); i <= window/2; ++i) {
-    const unsigned int hash = compute_code(secret, secretLen, tm + skew + i);
+    const unsigned int hash = compute_code_alg(secret, secretLen, tm + skew + i, algo);
     if (hash == (unsigned int)code) {
       return invalidate_timebased_code(tm + skew + i, pamh, secret_filename,
                                        updated, buf);
@@ -1609,13 +1636,13 @@ static int check_timebased_code(pam_handle_t *pamh, const char*secret_filename,
     // use.
     skew = 1000000;
     for (int i = 0; i < 25*60; ++i) {
-      unsigned int hash = compute_code(secret, secretLen, tm - i);
+      unsigned int hash = compute_code_alg(secret, secretLen, tm - i, algo);
       if (hash == (unsigned int)code && skew == 1000000) {
         // Don't short-circuit out of the loop as the obvious difference in
         // computation time could be a signal that is valuable to an attacker.
         skew = -i;
       }
-      hash = compute_code(secret, secretLen, tm + i);
+      hash = compute_code_alg(secret, secretLen, tm + i, algo);
       if (hash == (unsigned int)code && skew == 1000000) {
         skew = i;
       }
