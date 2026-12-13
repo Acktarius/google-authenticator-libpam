@@ -30,4 +30,8 @@ void hmac_sha256(const uint8_t *key, int keyLength,
     uint8_t *result, int resultLength)
 __attribute__((visibility("hidden")));
 
+void hmac_sha512(const uint8_t *key, int keyLength,
+                 const uint8_t *data, int dataLength,
+                 uint8_t *result, int resultLength);
+
 #endif /* _HMAC_H_ */
