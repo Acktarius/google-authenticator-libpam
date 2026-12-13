@@ -1855,6 +1855,12 @@ static int check_counterbased_code(pam_handle_t *pamh,
     return 1;
   }
 
+  if (otp_digits(pamh, secret_filename, *buf) != 6) {
+    log_message(LOG_ERR, pamh,
+                "DIGITS other than 6 is not supported for counter-based codes"
+                " in \"%s\"", secret_filename);
+    return -1;
+  }
   if (code < 0 || code >= 1000000) {
     // All counter based verification codes are no longer than six digits.
     return 1;

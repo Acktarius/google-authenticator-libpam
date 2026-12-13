@@ -695,6 +695,28 @@ int main(int argc, char *argv[]) {
     assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_AUTH_ERR);
     verify_prompts_shown(expected_bad_prompts_shown);
 
+    // Counter-based codes only support 6 digits: DIGITS 8 must be refused.
+    puts("Testing counter-based login with unsupported DIGITS 8");
+    {
+      static const char hotp8_opts[] = "\n\" DIGITS 8\n\" HOTP_COUNTER 1\n";
+      assert(!chmod(fn, 0600));
+      assert((fd = open(fn, O_TRUNC | O_WRONLY)) >= 0);
+      assert(write(fd, secret, sizeof(secret)-1) == sizeof(secret)-1);
+      assert(write(fd, hotp8_opts, sizeof(hotp8_opts)-1) ==
+             (ssize_t)(sizeof(hotp8_opts)-1));
+      close(fd);
+      response = "00293240";
+      assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_AUTH_ERR);
+      num_prompts_shown = 0;
+      assert((fd = open(fn, O_RDONLY)) >= 0);
+      memset(state_file_buf, 0, sizeof(state_file_buf));
+      assert(read(fd, state_file_buf, sizeof(state_file_buf)-1) > 0);
+      close(fd);
+      const char *c8 = strstr(state_file_buf, "\" HOTP_COUNTER ");
+      assert(c8);
+      assert(!memcmp(c8 + 15, "1\n", 2));
+    }
+
     // Set up secret file for counter-based codes.
     assert(!chmod(fn, 0600));
     assert((fd = open(fn, O_TRUNC | O_WRONLY)) >= 0);
