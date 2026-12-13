@@ -1380,10 +1380,15 @@ static int invalidate_timebased_code(int tm, pam_handle_t *pamh,
   return 0;
 }
 
+static const unsigned int pow10_table[] = {
+  1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000
+};
+
 enum otp_algo { OTP_SHA1, OTP_SHA256, OTP_SHA512 };
 
 static int compute_code_alg(const uint8_t *secret, int secretLen,
-                            unsigned long value, enum otp_algo algo) {
+                            unsigned long value, enum otp_algo algo,
+                            int digits) {
   uint8_t val[8];
   for (int i = 8; i--; value >>= 8) {
     val[i] = value;
@@ -1409,7 +1414,7 @@ static int compute_code_alg(const uint8_t *secret, int secretLen,
   }
   explicit_bzero(hash, sizeof(hash));
   truncatedHash &= 0x7FFFFFFF;
-  truncatedHash %= 1000000;
+  truncatedHash %= pow10_table[digits];
   return truncatedHash;
 }
 
@@ -1423,7 +1428,7 @@ int compute_code(const uint8_t *secret, int secretLen, unsigned long value)
 static
 #endif
 int compute_code(const uint8_t *secret, int secretLen, unsigned long value) {
-  return compute_code_alg(secret, secretLen, value, OTP_SHA1);
+  return compute_code_alg(secret, secretLen, value, OTP_SHA1, 6);
 }
 
 static int totp_algorithm(pam_handle_t *pamh, const char *secret_filename,
@@ -1449,6 +1454,27 @@ static int totp_algorithm(pam_handle_t *pamh, const char *secret_filename,
                 secret_filename);
   }
   return algo;
+}
+
+static int otp_digits(pam_handle_t *pamh, const char *secret_filename,
+                      const char *buf) {
+  const char *value = get_cfg_value(pamh, "DIGITS", buf);
+  if (!value) {
+    return 6;
+  } else if (value == &oom) {
+    return -1;
+  }
+  const size_t n = strcspn(value, " \t\r\n");
+  int digits = -1;
+  if (n == 1 && value[0] >= '6' && value[0] <= '8') {
+    digits = value[0] - '0';
+  }
+  free((void *)value);
+  if (digits < 0) {
+    log_message(LOG_ERR, pamh, "Invalid DIGITS option in \"%s\"",
+                secret_filename);
+  }
+  return digits;
 }
 
 /* If a user repeated attempts to log in with the same time skew, remember
@@ -1598,8 +1624,12 @@ static int check_timebased_code(pam_handle_t *pamh, const char*secret_filename,
     return 1;
   }
 
-  if (code < 0 || code >= 1000000) {
-    // All time based verification codes are no longer than six digits.
+  const int digits = otp_digits(pamh, secret_filename, *buf);
+  if (digits < 0) {
+    return -1;
+  }
+  if (code < 0 || (unsigned int)code >= pow10_table[digits]) {
+    // Time based verification codes have at most the configured digits.
     return 1;
   }
 
@@ -1629,7 +1659,7 @@ static int check_timebased_code(pam_handle_t *pamh, const char*secret_filename,
     return -1;
   }
   for (int i = -((window-1)/2); i <= window/2; ++i) {
-    const unsigned int hash = compute_code_alg(secret, secretLen, tm + skew + i, algo);
+    const unsigned int hash = compute_code_alg(secret, secretLen, tm + skew + i, algo, digits);
     if (hash == (unsigned int)code) {
       return invalidate_timebased_code(tm + skew + i, pamh, secret_filename,
                                        updated, buf);
@@ -1642,13 +1672,13 @@ static int check_timebased_code(pam_handle_t *pamh, const char*secret_filename,
     // use.
     skew = 1000000;
     for (int i = 0; i < 25*60; ++i) {
-      unsigned int hash = compute_code_alg(secret, secretLen, tm - i, algo);
+      unsigned int hash = compute_code_alg(secret, secretLen, tm - i, algo, digits);
       if (hash == (unsigned int)code && skew == 1000000) {
         // Don't short-circuit out of the loop as the obvious difference in
         // computation time could be a signal that is valuable to an attacker.
         skew = -i;
       }
-      hash = compute_code_alg(secret, secretLen, tm + i, algo);
+      hash = compute_code_alg(secret, secretLen, tm + i, algo, digits);
       if (hash == (unsigned int)code && skew == 1000000) {
         skew = i;
       }
