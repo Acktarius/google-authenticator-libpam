@@ -413,6 +413,30 @@ int main(int argc, char *argv[]) {
     assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_SUCCESS);
     verify_prompts_shown(expected_good_prompts_shown);
 
+    // Test the TOTP_ALGORITHM option
+    puts("Testing TOTP_ALGORITHM option");
+    static const char sha256_cfg[] =
+        "\n\" TOTP_AUTH\n\" TOTP_ALGORITHM SHA256\n";
+    assert(!chmod(fn, 0600));
+    assert((fd = open(fn, O_TRUNC | O_WRONLY)) >= 0);
+    assert(write(fd, secret, sizeof(secret)-1) == sizeof(secret)-1);
+    assert(write(fd, sha256_cfg, sizeof(sha256_cfg)-1) == sizeof(sha256_cfg)-1);
+    close(fd);
+    set_time(10000*30);
+    response = "596509";
+    assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_SUCCESS);
+    verify_prompts_shown(expected_good_prompts_shown);
+    response = "050548";
+    assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_AUTH_ERR);
+    verify_prompts_shown(expected_bad_prompts_shown);
+
+    // Restore the original secret file for the remaining tests.
+    assert(!chmod(fn, 0600));
+    assert((fd = open(fn, O_TRUNC | O_WRONLY)) >= 0);
+    assert(write(fd, secret, sizeof(secret)-1) == sizeof(secret)-1);
+    assert(write(fd, "\n\" TOTP_AUTH", 12) == 12);
+    close(fd);
+
     // Test the STEP_SIZE option
     puts("Testing STEP_SIZE option");
     assert(!chmod(fn, 0600));
