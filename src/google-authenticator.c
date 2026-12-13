@@ -36,6 +36,7 @@
 #include "hmac.h"
 #include "sha1.h"
 #include "sha256.h"
+#include "sha512.h"
 
 #define SECRET                    "/.google_authenticator"
 #define SECRET_BITS               160         // Must be divisible by eight
@@ -48,7 +49,9 @@
 
 static enum { QR_UNSET=0, QR_NONE, QR_ANSI, QR_ANSI_INVERSE, QR_ANSI_GREY, QR_UTF8, QR_UTF8_INVERSE, QR_UTF8_GREY } qr_mode = QR_UNSET;
 
-static int generateCode(const char *key, unsigned long tm, int sha256) {
+enum { ALGO_SHA1 = 0, ALGO_SHA256, ALGO_SHA512 };
+
+static int generateCode(const char *key, unsigned long tm, int algo) {
   uint8_t challenge[8];
   for (int i = 8; i--; tm >>= 8) {
     challenge[i] = tm;
@@ -73,11 +76,16 @@ static int generateCode(const char *key, unsigned long tm, int sha256) {
   }
 
   // Compute the HMAC_SHA1 of the secret and the challenge.
-  uint8_t hash[SHA256_DIGEST_LENGTH];
-  const int hashLen = sha256 ? SHA256_DIGEST_LENGTH : SHA1_DIGEST_LENGTH;
-  if (sha256) {
+  uint8_t hash[SHA512_DIGEST_LENGTH];
+  int hashLen;
+  if (algo == ALGO_SHA512) {
+    hashLen = SHA512_DIGEST_LENGTH;
+    hmac_sha512(secret, secretLen, challenge, 8, hash, hashLen);
+  } else if (algo == ALGO_SHA256) {
+    hashLen = SHA256_DIGEST_LENGTH;
     hmac_sha256(secret, secretLen, challenge, 8, hash, hashLen);
   } else {
+    hashLen = SHA1_DIGEST_LENGTH;
     hmac_sha1(secret, secretLen, challenge, 8, hash, hashLen);
   }
 
@@ -164,7 +172,7 @@ static const char *urlEncode(const char *s) {
 
 static const char *getURL(const char *secret, const char *label,
                           const int use_totp, const char *issuer,
-                          const int sha256) {
+                          const int algo) {
   const char *encodedLabel = urlEncode(label);
   char *url;
   const char totp = use_totp ? 't' : 'h';
@@ -186,9 +194,10 @@ static const char *getURL(const char *secret, const char *label,
     url = newUrl;
   }
 
-  if (sha256 && use_totp) {
+  if (algo != ALGO_SHA1 && use_totp) {
     char *newUrl;
-    if (asprintf(&newUrl, "%s&algorithm=SHA256", url) < 0) {
+    if (asprintf(&newUrl, "%s&algorithm=%s", url,
+                 algo == ALGO_SHA512 ? "SHA512" : "SHA256") < 0) {
       fprintf(stderr, "String allocation failed, probably running out of memory.\n");
       _exit(1);
     }
@@ -341,11 +350,11 @@ static int displayQRCode(const char* url) {
 // Display to the user what they need to provision their app.
 static void displayEnrollInfo(const char *secret, const char *label,
                               const int use_totp, const char *issuer,
-                              const int sha256) {
+                              const int algo) {
   if (qr_mode == QR_NONE) {
     return;
   }
-  const char *url = getURL(secret, label, use_totp, issuer, sha256);
+  const char *url = getURL(secret, label, use_totp, issuer, algo);
 
   // Only newer systems have support for libqrencode. So instead of requiring
   // it at build-time we look for it at run-time. If it cannot be found, the
@@ -456,7 +465,7 @@ static void usage(void) {
  " -w, --window-size=W            Set window of concurrently valid codes\n"
  " -W, --minimal-window           Disable window of concurrently valid codes\n"
  " -e, --emergency-codes=N        Number of emergency codes to generate\n"
- " -a, --algorithm={sha1,sha256}  Hash algorithm for TOTP (default: sha1)");
+ " -a, --algorithm={sha1,sha256,sha512} Hash algorithm for TOTP (default: sha1)");
 }
 
 int main(int argc, char *argv[]) {
@@ -468,6 +477,7 @@ int main(int argc, char *argv[]) {
   static const char window[]    = "\" WINDOW_SIZE 17\n";
   static const char ratelimit[] = "\" RATE_LIMIT 3 30\n";
   static const char algo256[]   = "\" TOTP_ALGORITHM SHA256\n";
+  static const char algo512[]   = "\" TOTP_ALGORITHM SHA512\n";  // same size as algo256
   char secret[(SECRET_BITS + BITS_PER_BASE32_CHAR-1)/BITS_PER_BASE32_CHAR +
               1 /* newline */ +
               sizeof(hotp) +  // hotp and totp are mutually exclusive.
@@ -487,7 +497,7 @@ int main(int argc, char *argv[]) {
   char *label = NULL;
   char *issuer = NULL;
   int step_size = 0;
-  int use_sha256 = 0, algo_set = 0;
+  int algo = 0, algo_set = 0;
   int confirm = 1;
   int window_size = 0;
   int emergency_codes = -1;
@@ -754,11 +764,13 @@ int main(int argc, char *argv[]) {
         _exit(1);
       }
       if (!strcasecmp(optarg, "sha1")) {
-        use_sha256 = 0;
+        algo = ALGO_SHA1;
       } else if (!strcasecmp(optarg, "sha256")) {
-        use_sha256 = 1;
+        algo = ALGO_SHA256;
+      } else if (!strcasecmp(optarg, "sha512")) {
+        algo = ALGO_SHA512;
       } else {
-        fprintf(stderr, "-a requires \"sha1\" or \"sha256\"\n");
+        fprintf(stderr, "-a requires \"sha1\", \"sha256\" or \"sha512\"\n");
         _exit(1);
       }
       algo_set = 1;
@@ -823,12 +835,12 @@ int main(int argc, char *argv[]) {
   } else {
     use_totp = mode == TOTP_MODE;
   }
-  if (use_sha256 && !use_totp) {
+  if (algo && !use_totp) {
     fprintf(stderr, "-a sha256 requires time-based mode\n");
     _exit(1);
   }
   if (!quiet) {
-    displayEnrollInfo(secret, label, use_totp, issuer, use_sha256);
+    displayEnrollInfo(secret, label, use_totp, issuer, algo);
     printf("Your new secret key is: %s\n", secret);
 
     // Confirm code.
@@ -840,7 +852,7 @@ int main(int argc, char *argv[]) {
           break;
         }
         const unsigned long tm = time(NULL)/(step_size ? step_size : 30);
-        const int correct_code = generateCode(secret, tm, use_sha256);
+        const int correct_code = generateCode(secret, tm, algo);
         if (test_code == correct_code) {
           printf("Code confirmed\n");
           break;
@@ -851,7 +863,7 @@ int main(int argc, char *argv[]) {
     } else {
       const unsigned long tm = 1;
       printf("Your verification code for code %lu is %06d\n",
-             tm, generateCode(secret, tm, use_sha256));
+             tm, generateCode(secret, tm, algo));
     }
     printf("Your emergency scratch codes are:\n");
   }
@@ -922,8 +934,10 @@ int main(int argc, char *argv[]) {
 
   // Add optional flags.
   if (use_totp) {
-    if (use_sha256) {
+    if (algo == ALGO_SHA256) {
       addOption(secret, sizeof(secret), algo256);
+    } else if (algo == ALGO_SHA512) {
+      addOption(secret, sizeof(secret), algo512);
     }
     if (reuse == ASK_REUSE) {
       maybeAddOption("Do you want to disallow multiple uses of the same "
