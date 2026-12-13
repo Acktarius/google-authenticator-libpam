@@ -14,6 +14,16 @@ Time-based One-time Password (TOTP) is specified in
 
 [![Build Status](https://travis-ci.org/google/google-authenticator-libpam.svg?branch=master)](https://travis-ci.org/google/google-authenticator-libpam)
 
+### Prerequisites
+* (Debian/Ubuntu):
+```shell
+  sudo apt install build-essential autoconf automake libtool libpam0g-dev libqrencode4
+```
+* (Fedora/RHEL):
+```
+  sudo dnf install gcc make autoconf automake libtool pam-devel qrencode-libs
+```
+
 ## Build & install
 ```shell
 ./bootstrap.sh
