@@ -2124,8 +2124,16 @@ static int google_authenticator(pam_handle_t *pamh,
       // We are often dealing with a combined password and verification
       // code. Separate them now.
       const int pw_len = strlen(pw);
-      const int expected_len = mode & 1 ? 8 : 6;
+      const int cfg_digits =
+          secret ? otp_digits(pamh, secret_filename, buf) : 6;
+      // With 8-digit TOTP, an 8-digit input is tried as TOTP first, then as
+      // a scratch code; scratch-only modes would repeat the same checks.
+      const int totp8 = cfg_digits == 8 && hotp_counter <= 0;
+      const int expected_len = (mode & 1) ? 8 : cfg_digits;
       char ch;
+      if (cfg_digits < 0 || (totp8 && (mode & 1))) {
+        goto invalid;
+      }
 
       // Full OpenSSH "bad password" is "\b\n\r\177INCORRECT", capped
       // to original password length.
@@ -2140,7 +2148,7 @@ static int google_authenticator(pam_handle_t *pamh,
           // Verification are six digits starting with '0'..'9',
           // scratch codes are eight digits starting with '1'..'9'
           (ch = pw[pw_len - expected_len]) > '9' ||
-          ch < (expected_len == 8 ? '1' : '0')) {
+          ch < ((mode & 1) ? '1' : '0')) {
       invalid:
         explicit_bzero(pw, pw_len);
         free(pw);
@@ -2170,6 +2178,18 @@ static int google_authenticator(pam_handle_t *pamh,
       // In all other cases will we just remain at PAM_AUTH_ERR
       if (secret) {
         // Check all possible types of verification codes.
+        if (totp8) {
+          const int r = check_timebased_code(pamh, secret_filename, &updated,
+                                             &buf, secret, secretLen, code,
+                                             &params);
+          if (r == 0) {
+            rc = PAM_SUCCESS;
+            break;
+          }
+          if (r < 0) {
+            break;
+          }
+        }
         switch (check_scratch_codes(pamh, &params, secret_filename, &updated, buf, code)) {
         case 1:
           if (hotp_counter > 0) {
@@ -2185,6 +2205,8 @@ static int google_authenticator(pam_handle_t *pamh,
             default:
               break;
             }
+          } else if (totp8) {
+            goto invalid;
           } else {
             switch (check_timebased_code(pamh, secret_filename, &updated, &buf,
                                          secret, secretLen, code, &params)) {

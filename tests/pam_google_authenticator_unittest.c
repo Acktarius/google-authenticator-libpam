@@ -492,6 +492,40 @@ int main(int argc, char *argv[]) {
     close(fd);
     response = "050548";
 
+    // Test DIGITS 8 with TOTP_ALGORITHM SHA512 and a scratch code
+    puts("Testing DIGITS 8");
+    static const char digits8_cfg[] =
+        "\n\" TOTP_AUTH\n\" TOTP_ALGORITHM SHA512\n\" DIGITS 8\n12345678\n";
+    assert(!chmod(fn, 0600));
+    assert((fd = open(fn, O_TRUNC | O_WRONLY)) >= 0);
+    assert(write(fd, secret, sizeof(secret)-1) == sizeof(secret)-1);
+    assert(write(fd, digits8_cfg, sizeof(digits8_cfg)-1) ==
+           sizeof(digits8_cfg)-1);
+    close(fd);
+    set_time(10000*30);
+    response = "61346407";
+    assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_SUCCESS);
+    verify_prompts_shown(expected_good_prompts_shown);
+    response = "81596509";
+    assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_AUTH_ERR);
+    verify_prompts_shown(expected_bad_prompts_shown);
+    response = "346407";
+    assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_AUTH_ERR);
+    verify_prompts_shown(expected_bad_prompts_shown);
+    response = "12345678";
+    assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_SUCCESS);
+    verify_prompts_shown(expected_good_prompts_shown);
+    assert(pam_sm_authenticate(NULL, 0, targc, targv) == PAM_AUTH_ERR);
+    verify_prompts_shown(expected_bad_prompts_shown);
+
+    // Restore the original secret file for the remaining tests.
+    assert(!chmod(fn, 0600));
+    assert((fd = open(fn, O_TRUNC | O_WRONLY)) >= 0);
+    assert(write(fd, secret, sizeof(secret)-1) == sizeof(secret)-1);
+    assert(write(fd, "\n\" TOTP_AUTH", 12) == 12);
+    close(fd);
+    response = "050548";
+
     // Test the STEP_SIZE option
     puts("Testing STEP_SIZE option");
     assert(!chmod(fn, 0600));
